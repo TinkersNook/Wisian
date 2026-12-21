@@ -280,7 +280,7 @@ class MainActivity : ComponentActivity(), AppActions {
         if (!safeStart) MapStore.poll()
         if (!safeStart && NavRuntime.mapAutoUpdate) MapStore.autoUpdate(NavRuntime.mapsWifiOnly)
         if (!safeStart) BusUpdate.autoUpdate(MapStore.maps.toList(), NavRuntime.mapsWifiOnly)
-        if (!safeStart) AppUpdate.autoCheck(NavRuntime.mapsWifiOnly)
+        if (!safeStart) AppUpdate.autoCheck()
         if (!NavRuntime.running) compass.start()
     }
 

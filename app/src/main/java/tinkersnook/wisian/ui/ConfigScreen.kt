@@ -114,7 +114,7 @@ fun ConfigScreen(dark: Boolean, onDarkChange: (Boolean) -> Unit, actions: AppAct
             }
         }
         var taps by remember { mutableIntStateOf(0) }
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Hint("Wisian update 450.", Modifier.clickable { taps++ }) }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Hint("Wisian update 451.", Modifier.clickable { taps++ }) }
         if (taps >= 5) MapBenchmark(actions)
     }
 }

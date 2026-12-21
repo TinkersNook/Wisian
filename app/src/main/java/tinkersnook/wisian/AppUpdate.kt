@@ -13,6 +13,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
@@ -33,10 +34,16 @@ private class UpdateProblem(message: String) : Exception(message)
 object AppUpdate {
     private const val REPO = "TinkersNook/Wisian"
     private const val FILE = "Wisian.apk"
-    private const val CHECK_GAP_MS = 24L * 3_600_000L
+    private const val DAY_MS = 24L * 3_600_000L
 
-    /** Whether the app looks for a newer release by itself, about once a day. */
+    /** Whether the app looks for a newer release by itself. */
     var auto by mutableStateOf(true)
+        private set
+    /** Days between automatic checks: 1, 7 or 30. */
+    var everyDays by mutableIntStateOf(1)
+        private set
+    /** Whether checking and downloading may use mobile data; otherwise only Wi-Fi. */
+    var viaMobile by mutableStateOf(false)
         private set
     /** The version of the newest release (such as "1.0.1") when it is newer than this app; empty when there is none. */
     var available by mutableStateOf("")
@@ -66,6 +73,8 @@ object AppUpdate {
     fun init(context: Context) {
         app = context.applicationContext
         auto = prefs.getBoolean("auto", true)
+        everyDays = prefs.getInt("every", 1)
+        viaMobile = prefs.getBoolean("mobile", false)
         seenTag = prefs.getString("seen", "").orEmpty()
         dismissedTag = prefs.getString("dismissed", "").orEmpty()
         File(app.cacheDir, "update").deleteRecursively()
@@ -81,6 +90,18 @@ object AppUpdate {
         auto = on
         prefs.edit { putBoolean("auto", on) }
     }
+
+    fun saveEvery(days: Int) {
+        everyDays = days
+        prefs.edit { putInt("every", days) }
+    }
+
+    fun saveMobile(on: Boolean) {
+        viaMobile = on
+        prefs.edit { putBoolean("mobile", on) }
+    }
+
+    private fun connectionAllowed() = BusUpdate.mayUse(!viaMobile)
 
     fun dismiss() {
         dismissedTag = seenTag
@@ -104,17 +125,21 @@ object AppUpdate {
         if (Build.VERSION.SDK_INT >= 33) app.packageManager.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(0))
         else app.packageManager.getPackageArchiveInfo(path, 0)
 
-    /** When the app opens: looks for a newer release at most once a day, on Wi-Fi unless [wifiOnly] is off. A failed or offline check is silent. */
-    fun autoCheck(wifiOnly: Boolean) {
+    /** When the app opens: looks for a newer release when [everyDays] have passed since the last check, on a connection the person allowed. A failed or offline check is silent. */
+    fun autoCheck() {
         if (!auto || busy.isNotEmpty() || checking) return
-        if (System.currentTimeMillis() - prefs.getLong("last_check", 0L) < CHECK_GAP_MS) return
-        if (!BusUpdate.mayUse(wifiOnly)) return
+        if (System.currentTimeMillis() - prefs.getLong("last_check", 0L) < everyDays * DAY_MS) return
+        if (!connectionAllowed()) return
         checkForUpdate(quiet = true)
     }
 
     /** Asks which release is the latest, in the background. Unless [quiet], the result is put in [checked]. */
     fun checkForUpdate(quiet: Boolean = false) {
         if (checking || busy.isNotEmpty()) return
+        if (!quiet && !connectionAllowed()) {
+            checked = "Not on Wi-Fi. Connect to Wi-Fi, or allow mobile data above."
+            return
+        }
         checking = true
         if (!quiet) checked = "Checking…"
         Thread {
@@ -164,8 +189,8 @@ object AppUpdate {
             } catch (_: Exception) { }
             return
         }
-        if (!BusUpdate.mayUse(NavRuntime.mapsWifiOnly)) {
-            failure = "Mobile data downloads are off. Switch on Download over mobile data, or connect to Wi-Fi."
+        if (!connectionAllowed()) {
+            failure = "Not on Wi-Fi. Connect to Wi-Fi, or allow mobile data in Config under Updates."
             return
         }
         val tag = seenTag

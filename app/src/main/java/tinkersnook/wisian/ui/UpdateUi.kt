@@ -15,7 +15,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import tinkersnook.wisian.AppUpdate
@@ -51,21 +50,24 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
     }
 }
 
-/** CONFIG: the version in use, whether to look for updates by itself, and a button to look now. */
+/** CONFIG: updates found automatically (how often) or by hand, on Wi-Fi or also mobile data, and the update itself when one is ready. */
 @Composable
 fun UpdatePanel() {
-    val version = remember { AppUpdate.versionName() }
+    val days = listOf(1, 7, 30)
     Panel("Updates") {
-        Text("Wisian $version", style = MaterialTheme.typography.bodyMedium)
         SwitchRow("Check for updates", AppUpdate.auto) { AppUpdate.saveAuto(it) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { AppUpdate.checkForUpdate() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Check now") }
-            if (AppUpdate.available.isNotEmpty() && AppUpdate.busy.isEmpty()) {
-                Button(onClick = { AppUpdate.install() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Update to " + AppUpdate.available) }
-            }
+        if (AppUpdate.auto) {
+            Segments(listOf("Daily", "Weekly", "Monthly"), days.indexOf(AppUpdate.everyDays).coerceAtLeast(0)) { AppUpdate.saveEvery(days[it]) }
+        } else {
+            OutlinedButton(onClick = { AppUpdate.checkForUpdate() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Check for updates") }
+        }
+        Caption("Use")
+        Segments(listOf("Wi-Fi", "Wi-Fi or mobile data"), if (AppUpdate.viaMobile) 1 else 0, byLength = true) { AppUpdate.saveMobile(it == 1) }
+        if (AppUpdate.available.isNotEmpty() && AppUpdate.busy.isEmpty()) {
+            Button(onClick = { AppUpdate.install() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Update to " + AppUpdate.available) }
         }
         val line = AppUpdate.busy.ifEmpty { AppUpdate.failure.ifEmpty { AppUpdate.checked } }
         if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium)
-        Hint("Checked about once a day, on Wi-Fi unless Download over mobile data is on in Maps. The first time, Android asks you to allow Wisian to install updates.")
+        Hint("The first time, Android asks you to allow Wisian to install updates.")
     }
 }

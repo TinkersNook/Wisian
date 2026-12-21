@@ -1,0 +1,13 @@
+mastdata_gb.bin - phone mast positions for the United Kingdom
+
+Source: OpenCellID (https://opencellid.org), cell tower data for MCC 234,
+licensed under Creative Commons Attribution-ShareAlike 4.0 International
+(https://creativecommons.org/licenses/by-sa/4.0/).
+
+Changes made: converted from CSV to a compact binary file (see make_mastdata.py);
+only LTE and NR cells kept; the network code (MNC) is dropped so masts shared by
+two networks match; positions rounded to 5 decimal places; duplicates reduced to
+the entry with most samples.
+
+This file is data only and is kept separate from the app's code. Anyone may
+reuse it under the same licence, with the same credit.

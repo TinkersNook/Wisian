@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same content as data_extraction_rules.xml, for backups made by Android 11 and earlier. -->
+<full-backup-content>
+    <include domain="sharedpref" path="settings.xml" />
+    <include domain="sharedpref" path="ui.xml" />
+    <include domain="sharedpref" path="bus.xml" />
+    <include domain="sharedpref" path="update.xml" />
+    <include domain="file" path="route_styles.json" />
+    <include domain="external" path="routes" />
+    <include domain="external" path="logs" />
+</full-backup-content>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="start_bg">#0A0614</color>
+    <!-- Launch theme: tinted window and splash background instead of white. -->
+    <style name="Theme.GnssBridge.Start" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowBackground">@color/start_bg</item>
+        <item name="android:windowSplashScreenBackground">@color/start_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

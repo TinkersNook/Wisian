@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cloud backup keeps only what cannot be re-created: settings, the styled routes, saved routes and logs.
+     Downloaded maps, elevation data, themes and symbols are left out so the backup stays under Android's size limit.
+     Phone-to-phone transfer is not restricted. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="settings.xml" />
+        <include domain="sharedpref" path="ui.xml" />
+        <include domain="sharedpref" path="bus.xml" />
+        <include domain="sharedpref" path="update.xml" />
+        <include domain="file" path="route_styles.json" />
+        <include domain="external" path="routes" />
+        <include domain="external" path="logs" />
+    </cloud-backup>
+</data-extraction-rules>

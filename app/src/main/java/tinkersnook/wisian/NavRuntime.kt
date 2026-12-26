@@ -64,6 +64,8 @@ object NavRuntime {
      * so a choice made before pressing Start is not lost.
      */
     var selectedMode by mutableStateOf(Mode.FOOT)
+    /** A travel mode that seems to fit better than the selected one, offered on the map; null for none. */
+    var modeSuggestion by mutableStateOf<Mode?>(null)
     var stepLengthM by mutableDoubleStateOf(0.80)
 
     /** Recalibrate limit per travel mode, in metres, and the slider range each mode offers. */

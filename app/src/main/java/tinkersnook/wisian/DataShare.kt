@@ -18,11 +18,11 @@ object DataShare {
     /** True for a file name that is bus or train data (and so is saved and accepted back). */
     fun isData(name: String): Boolean =
         !name.contains('/') && !name.contains('\\') && !name.startsWith(".") &&
-            (name.endsWith(".bus") || name.endsWith(".bus.lines") || name.endsWith(".bus.routes") ||
+            (name.endsWith(".bus") || name.endsWith(".bus.lines") || name.endsWith(".bus.routes") || name.endsWith(".bus.times") ||
                 name.contains(".rail.") || name.endsWith(".rail") || name.startsWith("national.rail."))
 
     /** True for a bus data file: a map's stops, routes or route lines. Everything else that [isData] accepts is train data. */
-    fun isBus(name: String): Boolean = isData(name) && (name.endsWith(".bus") || name.endsWith(".bus.lines") || name.endsWith(".bus.routes"))
+    fun isBus(name: String): Boolean = isData(name) && (name.endsWith(".bus") || name.endsWith(".bus.lines") || name.endsWith(".bus.routes") || name.endsWith(".bus.times"))
 
     /** The bus and train files in [dir]. */
     fun files(dir: File): List<File> = dir.listFiles { f -> f.isFile && isData(f.name) }?.sortedBy { it.name } ?: emptyList()

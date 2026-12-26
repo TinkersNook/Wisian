@@ -18,6 +18,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tinkersnook.wisian.engine.BusNet
+import tinkersnook.wisian.engine.JourneySteps
 import tinkersnook.wisian.engine.BusTrip
 import tinkersnook.wisian.engine.CoarseGrids
 import tinkersnook.wisian.engine.MapMatcher
@@ -53,7 +54,8 @@ class Destination(val name: String, val lat: Double, val lon: Double)
 class BusStopCard(val name: String, val lat: Double, val lon: Double, val services: List<Triple<String, String, Int>>)
 
 /** One way by bus: its route, the steps in [lines] (the first is the stop boarded at) and, for each, the metres along [plan] at which it starts. */
-class BusOption(val plan: RoutePlan, val lines: List<String>, val label: String, val at: List<Double> = emptyList())
+class BusOption(val plan: RoutePlan, val lines: List<String>, val label: String, val at: List<Double> = emptyList(), val arrives: Long = Long.MAX_VALUE,
+    val running: Boolean = true, val missed: String = "")   // [missed]: the route that cannot be caught today
 
 /**
  * Directions: finds a route from the estimate to a destination over the roads and paths of the default offline map,
@@ -128,7 +130,8 @@ object Directions {
     private var otherItinerary: List<String> = emptyList()
     private var otherItineraryAt: List<Double> = emptyList()
     private var otherStops: List<Pair<Station, Double>> = emptyList()
-    private var typicalNote = ""                                    // set when the journey is planned on the same weekday of other days, so its times are typical
+    private var typicalNote = ""                                    // shown on the journey when its times may be out of date or services may differ
+    private var noTrains = ""   // set when no trains run on the day of travel
     private var timetableStale = ""                              // why the timetable was not used, when it was on the phone
 
     // ---- the name index of the default map ----
@@ -623,6 +626,14 @@ object Directions {
 
     private fun minutesText(m: Int) = if (m < 90) "$m min" else "${m / 60} h ${m % 60} min"
 
+    /** Minutes to walk a route: its length at walking pace, allowing for detours when it is only a straight line. */
+    private fun walkMinutes(p: RoutePlan) = if (p.size == 2 && p.names.all { it == null }) minutesWalking(p.distanceM)
+        else max(1, (p.distanceM / BusNet.WALK_M_PER_MIN).roundToInt())
+
+    private fun stationName(name: String) = if (name.endsWith(" station", ignoreCase = true)) name else "$name station"
+
+    private fun dayMonth(d: java.time.LocalDate) = d.dayOfMonth.toString() + " " + d.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.UK)
+
     /**
      * A trip by bus. Buses are boarded, left and changed only at stops: a walk to the stop, the bus along its stops (with a
      * walk between stops where a change is needed), then a walk from the last stop to the destination. Up to three ways are
@@ -651,13 +662,22 @@ object Directions {
         }
         val options = ArrayList<BusOption>()
         val budget = RoadBudget()
-        for ((n, t) in trips.withIndex()) {
-            if (cancelled()) break
-            budget.counting = n == 0
-            options.add(busOption(file, net, t, from, to, budget, cancelled))
+        fun addAll(found: List<BusTrip>) {
+            for ((n, t) in found.withIndex()) {
+                if (cancelled()) break
+                budget.counting = options.isEmpty() && n == 0
+                options.add(busOption(file, net, t, from, to, budget, cancelled))
+            }
         }
+        addAll(trips)
+        // When none of those can be caught today, other routes are tried in place of the ones missed.
+        val without = HashSet<String>()
+        var tries = 0
+        while (!cancelled() && tries++ < 4 && options.none { it.running } && without.addAll(options.map { it.missed }.filter { it.isNotEmpty() }))
+            addAll(net.options(from.first, from.second, to.lat, to.lon, without = without))
         timing = "planned in ${System.currentTimeMillis() - timer} ms" + if (budget.straight > 0) ", ${budget.straight} of ${budget.hops} bus hops straight" else ""
-        return BusResult(options)
+        // Only ways that run are offered, the first to arrive leading; with none, one card says so.
+        return BusResult(options.filter { it.running }.sortedBy { it.arrives }.ifEmpty { options.take(1) })
     }
 
     /** What to call the place a bus trip starts from: the stop or station chosen, else the nearest town, else "your position". */
@@ -734,29 +754,25 @@ object Directions {
     private fun busOption(file: File, net: BusNet, trip: BusTrip, from: Pair<Double, Double>, to: Destination, budget: RoadBudget, cancelled: () -> Boolean): BusOption {
         fun stop(i: Int) = Pair(net.lat[i], net.lon[i])
         val parts = ArrayList<RoutePlan?>()
-        val lines = ArrayList<String>()
-        val at = ArrayList<Double>()
         var cum = 0.0
         val links = file.parentFile?.let { BusData.linesAll(it, from, Pair(to.lat, to.lon)) } ?: BusData.loadLines(file)
         val firstBoard = trip.legs.first().board
         fun name(i: Int) = BusNet.plain(net.names[i])
-        parts.add(walkPlan(file, from, stop(firstBoard), cancelled))
-        cum += parts.last()?.distanceM ?: 0.0
+        val walkIn = walkPlan(file, from, stop(firstBoard), cancelled)
+        parts.add(walkIn)
+        cum += walkIn?.distanceM ?: 0.0
         val first = trip.legs.first()
-        lines.add(name(firstBoard)); at.add(0.0)
-        lines.add("Walk " + minutesText(minutesWalking(trip.startWalkM)) + " to the stop for the ${first.route}."); at.add(0.0)
+        val rideAt = ArrayList<Double>()      // metres along the route where each ride begins
         for ((k, leg) in trip.legs.withIndex()) {
             val dest = leg.dest.ifEmpty { name(leg.alight) }
             if (k > 0) {
                 val before = trip.legs[k - 1].alight
-                val walk = before != leg.board
-                val startsAt = cum
-                if (walk) parts.add(RoutePlan(doubleArrayOf(net.lat[before], net.lat[leg.board]), doubleArrayOf(net.lon[before], net.lon[leg.board]), Router.dist(net.lat[before], net.lon[before], net.lat[leg.board], net.lon[leg.board]), arrayOf(null)))
-                if (walk) cum += parts.last()?.distanceM ?: 0.0
-                lines.add("Get off at ${name(before)}" + (if (walk) ", walk to ${name(leg.board)}" else "") + " and take the ${leg.route} to $dest" +
-                    (if (leg.everyMin > 0) " (" + BusNet.everyText(leg.everyMin) + ")" else "") + ".")
-                at.add(startsAt)
+                if (before != leg.board) {
+                    parts.add(RoutePlan(doubleArrayOf(net.lat[before], net.lat[leg.board]), doubleArrayOf(net.lon[before], net.lon[leg.board]), Router.dist(net.lat[before], net.lon[before], net.lat[leg.board], net.lon[leg.board]), arrayOf(null)))
+                    cum += parts.last()?.distanceM ?: 0.0
+                }
             }
+            rideAt.add(cum)
             val label = "the bus ${leg.route} to $dest"
             // Between stops the bus follows its route line, so the drawn route keeps to the roads.
             val la = ArrayList<Double>(); val lo = ArrayList<Double>()
@@ -783,15 +799,92 @@ object Directions {
         // A bus stop chosen as the destination is the end of the ride, on whichever side of the road the bus calls.
         val stopName = name(last)
         val atStop = to.name.isNotEmpty() && (stopName.equals(to.name, true) || stopName.substringBefore(", ").equals(to.name, true))
-        if (atStop) {
-            parts.add(null)
-            lines.add("Get off at $stopName."); at.add(cum)
-        } else {
-            parts.add(walkPlan(file, stop(last), Pair(to.lat, to.lon), cancelled))
-            lines.add("Get off at $stopName and walk " + minutesText(minutesWalking(trip.endWalkM)) + " to " + to.name.ifEmpty { "your destination" } + "."); at.add(cum)
+        val walkOut = if (atStop) null else walkPlan(file, stop(last), Pair(to.lat, to.lon), cancelled)
+        parts.add(walkOut)
+
+        // Today's departures for each ride in turn, each after the one before has arrived, with time to change.
+        val today = java.time.ZonedDateTime.now(java.time.ZoneId.of("Europe/London"))
+        val nowMin = today.hour * 60 + today.minute
+        val rides = file.parentFile?.let { dir ->
+            BusTimes.find(dir, trip.legs.map { BusRide(it.route, net.lat[it.board], net.lon[it.board], net.lat[it.alight], net.lon[it.alight]) }, listOf(today.toLocalDate()))
+        }?.firstOrNull()
+        val walkMin = walkIn?.let { walkMinutes(it) } ?: 0
+        val deps = IntArray(trip.legs.size)
+        val later = ArrayList<Int>()
+        var timed = false
+        var missed = ""
+        if (rides != null) {
+            var ready = walkMin + nowMin
+            var all = true
+            for ((k, leg) in trip.legs.withIndex()) {
+                val dep = rides.getOrNull(k)?.departures?.firstOrNull { it >= ready }
+                if (dep == null) { all = false; missed = leg.route; break }
+                deps[k] = dep
+                ready = dep + leg.minutes + 5
+            }
+            if (all) {
+                timed = true
+                // Leave no earlier than needed: each bus is the last one that still catches the next.
+                for (k in trip.legs.size - 2 downTo 0) deps[k] = rides[k]?.departures?.lastOrNull { it + trip.legs[k].minutes + 5 <= deps[k + 1] } ?: deps[k]
+                // Later departures of the first bus that still make every change.
+                fun connects(start: Int): Boolean {
+                    var at = start + trip.legs.first().minutes + 5
+                    for (k in 1 until trip.legs.size) at = (rides[k]?.departures?.firstOrNull { it >= at } ?: return false) + trip.legs[k].minutes + 5
+                    return true
+                }
+                rides[0]?.departures?.let { times -> later.addAll(times.filter { it > deps[0] && connects(it) }.take(2)) }
+            }
+        }
+        val outOfDate = rides?.firstNotNullOfOrNull { it?.outOfDate }
+        // The files cover every ride today and none can be made: the card says only that.
+        val noService = if (timed || outOfDate != null || rides == null || rides.any { it == null }) ""
+            else if (rides.any { it?.departures.isNullOrEmpty() }) "No buses are running today." else "No more buses today."
+
+        val lines = ArrayList<String>()
+        val at = ArrayList<Double>()
+        fun line(text: String, where: Double) { lines.add(text); at.add(max(where, at.lastOrNull() ?: 0.0)) }
+        fun bus(k: Int) = "Bus " + trip.legs[k].route
+        fun every(k: Int) = if (outOfDate == null && rides != null) "" else
+            BusNet.everyText(trip.legs[k].everyMin).let { if (it.isEmpty()) "" else ", " + it.replaceFirst("every", "about every") }
+        val changes = trip.legs.size - 1
+        val arrive = if (timed) deps.last() + trip.legs.last().minutes else 0
+        val changed = changesText(changes).replaceFirstChar { it.uppercase() }
+        // Where and when the journey starts and ends, its length and changes, then anything to know about it.
+        line(if (timed) JourneySteps.clock(deps.first()) + " " + name(firstBoard) + ", " + bus(0) else bus(0) + " from " + name(firstBoard) + every(0), 0.0)
+        if (timed) line(JourneySteps.clock(arrive) + " " + stopName, 0.0)
+        if (timed && later.isNotEmpty()) line("Later: " + later.joinToString(", ") { JourneySteps.clock(it) }, 0.0)
+        line(if (timed) minutesText(arrive - deps.first()) + "\t" + changed else changed + "\t", 0.0)
+        if (outOfDate != null) line("Times may have changed since " + dayMonth(outOfDate) + ".", 0.0)
+        if (JourneySteps.holidayPeriod(today.toLocalDate())) line("Holiday services may differ.", 0.0)
+        line("", 0.0)
+        val dist = { m: Double -> distanceText(m, NavRuntime.imperial) }
+        val destName = to.name.ifEmpty { "your destination" }
+        if (walkIn != null) {
+            val leave = if (timed) JourneySteps.leaveBy(deps.first(), walkMin) else null
+            if (leave != null) line(if (leave <= nowMin) "Leave now" else "Leave by: " + JourneySteps.clock(leave), 0.0)
+            line(minutesText(walkMin) + " walk to " + name(firstBoard) + " stop:", 0.0)
+            for (step in JourneySteps.walk(walkIn, 0.0, dist)) line(step.text, step.at)
+            line("Arrive at " + name(firstBoard) + " stop", walkIn.distanceM)
+        }
+        for ((k, leg) in trip.legs.withIndex()) {
+            val dest = leg.dest.ifEmpty { name(leg.alight) }
+            val count = leg.via.size - 1
+            // A change gives its bus its time, or how often it comes.
+            val which = if (k == 0) bus(k) else if (timed) "the " + JourneySteps.clock(deps[k]) + " " + bus(k) else bus(k) + every(k).let { if (it.isEmpty()) "" else "$it," }
+            val rideText = which + " to " + dest + ", get off at " + name(leg.alight) + (if (count > 1) " (" + count + " stops)" else "")
+            if (k > 0) {
+                val before = trip.legs[k - 1].alight
+                line("At " + name(before) + (if (name(before) != name(leg.board)) ", walk to " + name(leg.board) + " and" else ",") + " change to " + rideText, rideAt[k - 1] + 60.0 + 1.0)
+            } else line(rideText, rideAt[0] + if (walkIn == null) 0.0 else 60.0)
+        }
+        if (walkOut != null) {
+            line("From " + stopName + " walk " + minutesText(walkMinutes(walkOut)) + " to " + destName + ":", cum)
+            for (step in JourneySteps.walk(walkOut, cum, dist)) line(step.text, step.at)
+            line("Arrive at " + destName, cum + walkOut.distanceM)
         }
         val label = first.route + " · Runs " + BusNet.everyText(first.everyMin).ifEmpty { "to the timetable" }
-        return BusOption(joinPlans(parts), lines, label, at)
+        if (noService.isNotEmpty()) return BusOption(joinPlans(parts), listOf(noService), label, listOf(0.0), running = false, missed = missed)
+        return BusOption(joinPlans(parts), lines, label, at, if (timed) arrive.toLong() else Long.MAX_VALUE)
     }
 
     private class Journey(val plan: RoutePlan?, val problem: String = "", val other: RoutePlan? = null, val same: Boolean = false, val stops: List<Pair<Station, Double>> = emptyList(), val changes: Int = 0, val otherChanges: Int = 0, val lines: List<String> = emptyList(), val otherLines: List<String> = emptyList(), val otherStops: List<Pair<Station, Double>> = emptyList(), val lineAt: List<Double> = emptyList(), val otherLineAt: List<Double> = emptyList())
@@ -832,6 +925,8 @@ object Directions {
         val today = now.toLocalDate()
         var day = tt.dayOf(today)
         typicalNote = ""
+        noTrains = ""
+        var standIn = false
         if (day < 0 || day * 1440 + now.hour * 60 + now.minute >= tt.coveredEnd) {
             // The trains on this phone are for other days: the same weekday in them stands in, failing that a day of the nearest kind (a weekday, then Saturday, then Sunday), and the journey says so.
             fun kind(d: java.time.DayOfWeek) = when (d) { java.time.DayOfWeek.SATURDAY -> 1; java.time.DayOfWeek.SUNDAY -> 2; else -> 0 }
@@ -844,12 +939,12 @@ object Directions {
                 return null
             }
             day = use
-            fun name(d: java.time.DayOfWeek) = d.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.UK)
-            fun dm(d: java.time.LocalDate) = d.dayOfMonth.toString() + " " + d.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.UK)
-            val tail = "The train times on this phone are for " + dm(tt.firstDay) + " to " + dm(tt.lastDate) + ". They are renewed daily on Wi-Fi, or update them now (Maps, Keeping maps up to date)."
-            typicalNote = if (dow(use) == today.dayOfWeek) "Times are typical for a " + name(today.dayOfWeek) + ", not today's. " + tail
-            else "Times are for a " + name(dow(use)) + ", the nearest day on this phone to today (a " + name(today.dayOfWeek) + "), so they are only a guide. " + tail
+            standIn = true
+            // Times hold until the next national timetable change.
+            if (JourneySteps.railChangeBetween(tt.lastDate, today)) typicalNote = "Times may have changed since " + dayMonth(tt.lastDate) + "."
         }
+        val holiday = if (JourneySteps.holidayPeriod(today)) "Holiday services may differ." else ""
+        typicalNote = (typicalNote + " " + holiday).trim()
         val start = day * 1440 + now.hour * 60 + now.minute
         val reach = distanceText(STATION_REACH_M, NavRuntime.imperial)
         fun walkMin(la: Double, lo: Double, i: Int) = minutesWalking(Router.dist(la, lo, tt.lat[i], tt.lon[i]))
@@ -869,6 +964,13 @@ object Directions {
             val use = if (startAboard) c.take(1) else c
             origins = use.toIntArray()
             originWalk = IntArray(use.size) { if (startAboard) 0 else walkMin(from.first, from.second, use[it]) }
+        }
+        // The walk to each starting station follows the paths, so a train is only offered when it can be reached.
+        if (!noWalkIn) for (k in origins.indices) {
+            val i = origins[k]
+            if (tt.lat[i].isNaN()) continue
+            val w = runCatching { walkPlan(file, from, Pair(tt.lat[i], tt.lon[i]), cancelled) }.getOrNull() ?: continue
+            originWalk[k] = walkMinutes(w)
         }
         val near = tt.near(to.lat, to.lon, STATION_REACH_M, 3)
         if (near.isEmpty()) return Journey(null, "There is no station within $reach of that place. Choose a station, or a town with one.")
@@ -896,10 +998,31 @@ object Directions {
         val main = ways.filter { it.arr <= fastest.arr + 20 }.minWithOrNull(compareBy({ it.changes }, { it.arr }))!!
         // The other way: fewer changes if there is a way with fewer, else a quicker one.
         val alt = if (fewest.changes < main.changes) fewest else if (fastest.arr < main.arr) fastest else null
-        val a = timedRoute(tt, main, file, from, to, noWalkIn, day, cancelled)
-        val b = alt?.let { timedRoute(tt, it, file, from, to, noWalkIn, day, cancelled) }
+        // The departures after this one, so a missed train has an answer.
+        val later = ArrayList<Int>()
+        var after = main.dep
+        while (later.size < 2) {
+            val next = tt.plan(intArrayOf(main.legs.first().from), IntArray(1), dests, destWalk, after + 1, blocked = blocked, tube = NavRuntime.tubeMode != 0).minByOrNull { it.dep } ?: break
+            if (next.dep <= after || next.dep > main.dep + 180 || cancelled()) break
+            after = next.dep
+            later.add(after)
+        }
+        // Nothing left to catch today: the card says only that. A train before 03:00 belongs to the day before, and no trains run on
+        // Christmas Day or Boxing Day, whatever times are standing in for them.
+        fun serviceDay(t: Int) = Math.floorDiv(t - 180, 1440)
+        if (main.legs.any { it.kind == 'T' }) {
+            val christmas = standIn && today.monthValue == 12 && today.dayOfMonth in 25..26
+            if (christmas) noTrains = "No trains are running today."
+            else if (serviceDay(main.dep) > day) {
+                val earlier = tt.plan(origins, originWalk, dests, destWalk, day * 1440 + 180, blocked = blocked, tube = NavRuntime.tubeMode != 0).minByOrNull { it.dep }
+                noTrains = if (earlier != null && serviceDay(earlier.dep) == day) "No more trains today." else "No trains are running today."
+            }
+        }
+        val a = timedRoute(tt, main, file, from, to, noWalkIn, day, later, cancelled)
+        // Another way by train is offered only when it too leaves today.
+        val b = alt?.takeIf { noTrains.isEmpty() && serviceDay(it.dep) <= day }?.let { timedRoute(tt, it, file, from, to, noWalkIn, day, emptyList(), cancelled) }
         timing = ""
-        return Journey(a.plan, "", b?.plan, false, a.stops, main.changes, alt?.changes ?: 0, a.lines, b?.lines ?: emptyList(), b?.stops ?: emptyList(), a.at, b?.at ?: emptyList())
+        return Journey(a.plan, "", b?.plan, false, a.stops, main.changes, if (b == null) 0 else alt?.changes ?: 0, a.lines, b?.lines ?: emptyList(), b?.stops ?: emptyList(), a.at, b?.at ?: emptyList())
     }
 
     private class TimedRoute(val plan: RoutePlan, val stops: List<Pair<Station, Double>>, val lines: List<String>, val at: List<Double>)
@@ -930,7 +1053,7 @@ object Directions {
         return g
     }
 
-    private fun timedRoute(tt: TrainTimetable, itin: TrainTimetable.Itinerary, file: File, from: Pair<Double, Double>, to: Destination, noWalkIn: Boolean, day: Int, cancelled: () -> Boolean): TimedRoute {
+    private fun timedRoute(tt: TrainTimetable, itin: TrainTimetable.Itinerary, file: File, from: Pair<Double, Double>, to: Destination, noWalkIn: Boolean, day: Int, later: List<Int>, cancelled: () -> Boolean): TimedRoute {
         val track = trackGraph(file.parentFile)
         val tubeTrack = if (itin.legs.any { it.kind == 'U' }) tubeGraph(file.parentFile) else null
         fun at(i: Int) = Pair(tt.lat[i], tt.lon[i])
@@ -971,17 +1094,35 @@ object Directions {
         add(walkIn)
         val stops = ArrayList<Pair<Station, Double>>()
         val lines = ArrayList<String>(); val starts = ArrayList<Double>()
-        val total = itin.arr + itin.walkOutMin - itin.dep
-        lines.add(clock(itin.dep, day) + " → " + clock(itin.arr + itin.walkOutMin, day) + " · " + minutesText(total) + " · " + changesText(itin.changes)); starts.add(0.0)
-        if (typicalNote.isNotEmpty()) { lines.add(typicalNote); starts.add(0.0) }
-        if (walkIn != null && itin.walkInMin > 0) { lines.add("Walk about " + minutesText(itin.walkInMin) + " to " + tt.names[firstStn] + "."); starts.add(0.0) }
-        var lastArr = -1
-        for (leg in itin.legs) {
-            if (leg.kind == 'T' && lastArr >= 0 && leg.dep - lastArr >= 45) {
-                lines.add("Wait about " + minutesText(leg.dep - lastArr) + " at " + tt.names[leg.from] + ".")
-                starts.add(cum)
-            }
-            lastArr = leg.arr
+        fun line(text: String, at: Double) { lines.add(text); starts.add(max(at, starts.lastOrNull() ?: 0.0)) }
+        fun station(i: Int) = stationName(tt.names[i])
+        val dist = { m: Double -> distanceText(m, NavRuntime.imperial) }
+        val destName = to.name.ifEmpty { "your destination" }
+        val rides = itin.legs.filter { it.kind == 'T' }
+        val dep = rides.firstOrNull()?.dep ?: itin.dep
+        val arr = rides.lastOrNull()?.arr ?: itin.arr
+        // Where and when the journey starts and ends, its length and changes, then anything to know about it.
+        val changed = changesText(itin.changes).replaceFirstChar { it.uppercase() }
+        if (rides.isNotEmpty()) {
+            line(clock(dep, day) + " " + station(rides.first().from), 0.0)
+            line(clock(arr, day) + " " + station(rides.last().to), 0.0)
+        }
+        if (later.isNotEmpty()) line("Later: " + later.joinToString(", ") { clock(it, day) }, 0.0)
+        line(minutesText(arr - dep) + "\t" + changed, 0.0)
+        if (typicalNote.isNotEmpty()) line(typicalNote, 0.0)
+        line("", 0.0)
+        // The walk to the first station.
+        val walkedIn = walkIn?.distanceM ?: 0.0
+        if (walkIn != null) {
+            val minutes = walkMinutes(walkIn)
+            val now = java.time.ZonedDateTime.now(java.time.ZoneId.of("Europe/London"))
+            val leave = JourneySteps.leaveBy(dep, minutes)
+            line(if (leave <= day * 1440 + now.hour * 60 + now.minute) "Leave now" else "Leave by: " + clock(leave, day), 0.0)
+            line(minutesText(minutes) + " walk to " + station(firstStn) + ":", 0.0)
+            for (step in JourneySteps.walk(walkIn, 0.0, dist)) line(step.text, step.at)
+            line("Arrive at " + station(firstStn), walkedIn)
+        }
+        for ((n, leg) in itin.legs.withIndex()) {
             val ids = leg.calling.filter { !tt.lat[it].isNaN() }
             val label = when (leg.kind) { 'T' -> "the train to " + tt.names[leg.to]; 'U' -> "Underground to " + tt.names[leg.to]; else -> "Walk to " + tt.names[leg.to] }
             val legStart = cum
@@ -998,18 +1139,26 @@ object Directions {
                     if (stops.none { s -> s.first.name == nm && abs(s.second - cum) < 400.0 }) stops.add(Pair(Station(nm, tt.lat[ids[k]], tt.lon[ids[k]]), cum))
                 }
             }
+            val count = leg.calling.size - 1
+            val ride = if (count > 1) ", " + count + " stops" else ""
+            // A step for a ride begins once the ride is under way, leaving the step before it on show at the station.
+            val at = legStart + if (n == 0 && walkIn == null) 0.0 else 60.0
             when (leg.kind) {
-                'T' -> lines.add(clock(leg.dep, day) + " " + tt.names[leg.from] + " → " + clock(leg.arr, day) + " " + tt.names[leg.to] + (if (leg.calling.size > 2) " · " + (leg.calling.size - 2) + " stops" else ""))
-                'U' -> lines.add("Underground from " + tt.names[leg.from] + " to " + tt.names[leg.to] + ": allow about " + minutesText(leg.arr - leg.dep) + " (an estimate).")
-                else -> lines.add("Walk from " + tt.names[leg.from] + " to " + tt.names[leg.to] + ", about " + minutesText(leg.arr - leg.dep) + ".")
+                'T' -> line((if (n > 0) "At " + station(leg.from) + ", change to the " + clock(leg.dep, day) + " train to " else "Train to ") + station(leg.to) + ride, at)
+                'U' -> line("Underground from " + station(leg.from) + " to " + station(leg.to) + ", about " + minutesText(leg.arr - leg.dep), at)
+                else -> line("Walk from " + station(leg.from) + " to " + station(leg.to) + ", about " + minutesText(leg.arr - leg.dep), at)
             }
-            starts.add(legStart)
         }
-        if (walkOut != null && itin.walkOutMin > 0) { lines.add("Then walk about " + minutesText(itin.walkOutMin) + " to " + to.name.ifEmpty { "your destination" } + "."); starts.add(cum) }
+        // The walk from the last station.
+        if (walkOut != null) {
+            line("From " + station(lastStn) + " walk " + minutesText(walkMinutes(walkOut)) + " to " + destName + ":", cum)
+            for (step in JourneySteps.walk(walkOut, cum, dist)) line(step.text, step.at)
+        }
         add(walkOut)
+        line("Arrive at " + destName, cum)
         stops.sortBy { s -> s.second }
         val plan = RoutePlan(lat.toDoubleArray(), lon.toDoubleArray(), cum, names.toTypedArray())
-        return TimedRoute(plan, stops, lines, starts)
+        return if (noTrains.isEmpty()) TimedRoute(plan, stops, lines, starts) else TimedRoute(plan, stops, listOf(noTrains), listOf(0.0))
     }
 
     /** A trip by train from the railway track alone, with no timetable: the way and an estimate of the changes. */

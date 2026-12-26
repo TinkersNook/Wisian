@@ -105,7 +105,7 @@ object BusUpdate {
     /** Removes all bus data (every map's stops, routes and lines, and those made for cut maps) to free the space. */
     fun deleteBuses(dir: File) {
         BusWindow.clear()
-        dir.listFiles { f -> f.isFile && (DataShare.isBus(f.name) || f.name.endsWith(".bus.cut")) }?.forEach { it.delete() }
+        dir.listFiles { f -> f.isFile && (DataShare.isBus(f.name) || f.name.endsWith(".bus.cut") || f.name.endsWith(".bus.times")) }?.forEach { it.delete() }
         changed++
     }
 

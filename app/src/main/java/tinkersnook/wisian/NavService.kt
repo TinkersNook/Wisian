@@ -98,7 +98,14 @@ class NavService : Service() {
         private const val MAST_FAR_MIN_M = 20_000.0
         private const val START_FROM_MAST_ERR_M = 500.0   // the doubt when starting from a mast's remembered position
         private const val TRACK_EVERY_N_PUBLISHES = 5    // about once a second
-        private const val APP_VERSION = "0.1"
+        private const val LOG_MAST_EVERY_MS = 5000L
+        private const val LOG_SATS_EVERY_MS = 2000L
+        private const val LOG_SENSOR_US = 100_000   // 10 a second
+        private val LOG_ONLY_SENSORS = listOf(
+            Sensor.TYPE_ROTATION_VECTOR to "rot", Sensor.TYPE_GRAVITY to "grav",
+            Sensor.TYPE_LIGHT to "light", Sensor.TYPE_PROXIMITY to "prox",
+            Sensor.TYPE_STEP_DETECTOR to "step", Sensor.TYPE_STEP_COUNTER to "stepcount",   // need the physical activity permission
+        )
     }
 
     private val core = NavCore(Mode.CAR)
@@ -136,6 +143,9 @@ class NavService : Service() {
     private var accelMean = 9.81
     private var accelVar = 0.0
     private var lastLoggedState: NavState? = null
+    private val advisor by lazy { tinkersnook.wisian.engine.ModeAdvisor(NavRuntime.selectedMode) }
+    private var lastSatsLogMs = 0L
+    private var lastMastWhere = ""
     private var publishCount = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -312,6 +322,7 @@ class NavService : Service() {
                     satsUsed = used
                     NavRuntime.satsUsed = used
                     NavRuntime.constellations = counts.entries.joinToString("   ") { "${it.key} ${it.value}" }
+                    logSatellites(status)
                 }
             }
             gnssCallback = callback
@@ -360,7 +371,8 @@ class NavService : Service() {
                     NavRuntime.liveAccel = a
                     NavRuntime.liveGyro = g
                     core.updateImu(t, a, g)
-                    logIf(SensorKind.IMU) {
+                    advisor.accel(t, a)
+                    log {
                         JSONObject().put("t", ms).put("k", "imu").put("a", array(a, 1000.0)).put("g", array(g, 10000.0))
                     }
                 }
@@ -369,13 +381,13 @@ class NavService : Service() {
                     NavRuntime.liveMag = m
                     core.updateMag(t, m)
                     NavRuntime.mountOffsetDeg = core.mountOffsetDeg?.roundToInt()
-                    logIf(SensorKind.MAG) { JSONObject().put("t", ms).put("k", "mag").put("m", array(m, 100.0)) }
+                    log { JSONObject().put("t", ms).put("k", "mag").put("m", array(m, 100.0)) }
                 }
                 Sensor.TYPE_PRESSURE -> {
                     val pascals = v[0] * 100.0
                     NavRuntime.livePressureHpa = v[0].toDouble()
                     core.updateBaro(t, pascals)
-                    logIf(SensorKind.BARO) { JSONObject().put("t", ms).put("k", "baro").put("p", pascals) }
+                    log { JSONObject().put("t", ms).put("k", "baro").put("p", pascals) }
                 }
             }
         }
@@ -405,12 +417,21 @@ class NavService : Service() {
             logDecision("gnss", ms, satsUsed, accuracy, used)
         }
         NavRuntime.accuracyM = accuracy
-        logIf(SensorKind.GNSS) {
+        if (!simulated && location.hasSpeed() && satsUsed >= 4 && accuracy <= 30.0) {
+            val before = advisor.suggestion
+            advisor.fix(t, speed)
+            if (advisor.suggestion != before) noteSuggestion()
+        }
+        log {
             // During a simulated outage the real fix is still logged, flagged "sim", as ground truth.
             JSONObject().put("t", ms).put("k", "gnss")
                 .put("lat", location.latitude).put("lon", location.longitude)
                 .put("sats", satsUsed).put("acc", accuracy)
                 .put("spd", speed).put("crs", course).put("valid", 1)
+                .put("alt", if (location.hasAltitude()) location.altitude else JSONObject.NULL)
+                .put("vacc", if (location.hasVerticalAccuracy()) location.verticalAccuracyMeters.toDouble() else JSONObject.NULL)
+                .put("sacc", if (location.hasSpeedAccuracy()) location.speedAccuracyMetersPerSecond.toDouble() else JSONObject.NULL)
+                .put("bacc", if (location.hasBearingAccuracy()) location.bearingAccuracyDegrees.toDouble() else JSONObject.NULL)
                 .apply { if (simulated) put("sim", 1) }
         }
     }
@@ -445,7 +466,7 @@ class NavService : Service() {
                 NavRuntime.cellLon = location.longitude
                 NavRuntime.cellAccM = accuracy
             }
-            logIf(SensorKind.GNSS) {
+            log {
                 // A masked fix is still logged, flagged "sim", so a replay can compare against it.
                 JSONObject().put("t", location.elapsedRealtimeNanos / 1_000_000L).put("k", "cell")
                     .put("lat", location.latitude).put("lon", location.longitude).put("acc", accuracy)
@@ -548,7 +569,7 @@ class NavService : Service() {
         endLocateLog("another attempt started")
         val dir = getExternalFilesDir("logs") ?: filesDir
         val l = JsonlLogger(dir, "locate")
-        l.start(JSONObject().put("k", "header").put("kind", "locate").put("app", "Wisian 0.1").put("startedUtc", java.time.Instant.now().toString()))
+        l.start(JSONObject().put("k", "header").put("kind", "locate").put("app", appName()).put("startedUtc", java.time.Instant.now().toString()))
         locateLog = l
         locateStartMs = nowMs()
         l.log(JSONObject().put("t", nowMs()).put("k", "report").put("value", locateReport()))
@@ -620,29 +641,7 @@ class NavService : Service() {
         runCatching {
             val tm = getSystemService(TELEPHONY_SERVICE) as android.telephony.TelephonyManager
             o.put("operator", tm.networkOperator + " " + tm.networkOperatorName)
-            val masts = JSONArray()
-            for (c in tm.allCellInfo ?: emptyList()) {
-                val m = JSONObject().put("registered", c.isRegistered)
-                when (c) {
-                    is android.telephony.CellInfoLte -> m.put("type", "LTE").put("mcc", c.cellIdentity.mccString).put("mnc", c.cellIdentity.mncString)
-                        .put("area", c.cellIdentity.tac).put("cell", c.cellIdentity.ci).put("pci", c.cellIdentity.pci)
-                        .put("freq", c.cellIdentity.earfcn).put("dbm", c.cellSignalStrength.dbm)
-                        .put("timingAdvance", c.cellSignalStrength.timingAdvance.let { if (it == Int.MAX_VALUE) JSONObject.NULL else it })
-                    is android.telephony.CellInfoNr -> {
-                        val id = c.cellIdentity as android.telephony.CellIdentityNr
-                        m.put("type", "NR").put("mcc", id.mccString).put("mnc", id.mncString).put("area", id.tac).put("cell", id.nci)
-                            .put("pci", id.pci).put("freq", id.nrarfcn).put("dbm", c.cellSignalStrength.dbm)
-                    }
-                    is android.telephony.CellInfoWcdma -> m.put("type", "WCDMA").put("mcc", c.cellIdentity.mccString).put("mnc", c.cellIdentity.mncString)
-                        .put("area", c.cellIdentity.lac).put("cell", c.cellIdentity.cid).put("pci", c.cellIdentity.psc)
-                        .put("freq", c.cellIdentity.uarfcn).put("dbm", c.cellSignalStrength.dbm)
-                    is android.telephony.CellInfoGsm -> m.put("type", "GSM").put("mcc", c.cellIdentity.mccString).put("mnc", c.cellIdentity.mncString)
-                        .put("area", c.cellIdentity.lac).put("cell", c.cellIdentity.cid).put("pci", c.cellIdentity.bsic)
-                        .put("freq", c.cellIdentity.arfcn).put("dbm", c.cellSignalStrength.dbm)
-                    else -> m.put("type", "other")
-                }
-                masts.put(m)
-            }
+            val masts = mastsJson(tm.allCellInfo)
             o.put("masts", masts)
             servingMast()?.let { m ->
                 MastData.lookup(applicationContext, m.mcc.toIntOrNull() ?: 0, m.area, m.cell)?.let {
@@ -658,6 +657,34 @@ class NavService : Service() {
         o.put("gnssSatellitesUsed", satsUsed)
         o.put("gnssConstellations", NavRuntime.constellations)
         return o
+    }
+
+    /** Every mast the phone can hear, with its identity and signal. */
+    private fun mastsJson(cells: List<android.telephony.CellInfo>?): JSONArray {
+        val masts = JSONArray()
+        for (c in cells ?: emptyList()) {
+            val m = JSONObject().put("registered", c.isRegistered)
+            when (c) {
+                is android.telephony.CellInfoLte -> m.put("type", "LTE").put("mcc", c.cellIdentity.mccString).put("mnc", c.cellIdentity.mncString)
+                    .put("area", c.cellIdentity.tac).put("cell", c.cellIdentity.ci).put("pci", c.cellIdentity.pci)
+                    .put("freq", c.cellIdentity.earfcn).put("dbm", c.cellSignalStrength.dbm)
+                    .put("timingAdvance", c.cellSignalStrength.timingAdvance.let { if (it == Int.MAX_VALUE) JSONObject.NULL else it })
+                is android.telephony.CellInfoNr -> {
+                    val id = c.cellIdentity as android.telephony.CellIdentityNr
+                    m.put("type", "NR").put("mcc", id.mccString).put("mnc", id.mncString).put("area", id.tac).put("cell", id.nci)
+                        .put("pci", id.pci).put("freq", id.nrarfcn).put("dbm", c.cellSignalStrength.dbm)
+                }
+                is android.telephony.CellInfoWcdma -> m.put("type", "WCDMA").put("mcc", c.cellIdentity.mccString).put("mnc", c.cellIdentity.mncString)
+                    .put("area", c.cellIdentity.lac).put("cell", c.cellIdentity.cid).put("pci", c.cellIdentity.psc)
+                    .put("freq", c.cellIdentity.uarfcn).put("dbm", c.cellSignalStrength.dbm)
+                is android.telephony.CellInfoGsm -> m.put("type", "GSM").put("mcc", c.cellIdentity.mccString).put("mnc", c.cellIdentity.mncString)
+                    .put("area", c.cellIdentity.lac).put("cell", c.cellIdentity.cid).put("pci", c.cellIdentity.bsic)
+                    .put("freq", c.cellIdentity.arfcn).put("dbm", c.cellSignalStrength.dbm)
+                else -> m.put("type", "other")
+            }
+            masts.put(m)
+        }
+        return masts
     }
 
     /** True when a counter that counts in publish steps has reached a multiple of [n] during this run, which covers [step] steps. */
@@ -702,7 +729,9 @@ class NavService : Service() {
                     JSONObject().put("lat", status.lat).put("lon", status.lon).put("errM", status.errM.roundOrZero()).put("state", status.state.name)
                         .put("speed", (status.speed * 100).roundOrZero() / 100.0).put("speedSource", status.speedSource.name)
                         .put("secsSinceFix", status.secsSinceFix?.roundOrZero() ?: JSONObject.NULL)
-                        .put("gnssOn", gpsOn).put("netOn", netOn).put("mastHeard", NavRuntime.mastHeard),
+                        .put("gnssOn", gpsOn).put("netOn", netOn).put("mastHeard", NavRuntime.mastHeard)
+                        .put("mode", core.mode.name).put("heading", status.headingDeg.roundOrZero()).put("headingSource", status.headingSource.name)
+                        .put("steps", status.stepCount).put("stationary", status.stationary).put("matched", status.matchKind ?: JSONObject.NULL),
                 )
             }
             val saveDue = due(SAVE_EVERY_N_PUBLISHES, step)
@@ -898,9 +927,96 @@ class NavService : Service() {
     }
 
     // ---- logging -------------------------------------------------------
-    private inline fun logIf(kind: SensorKind, build: () -> JSONObject) {
+    /** A log holds every source, whether or not the engine is set to use it; a replay follows the switches recorded with it. */
+    private inline fun log(build: () -> JSONObject) {
         val l = logger ?: return
-        if (core.use[kind] != false) l.log(build())
+        l.log(build())
+    }
+
+    /** Sensors only the log wants, read while one is being recorded. */
+    private val logSensorListener = object : SensorEventListener {
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+        override fun onSensorChanged(e: SensorEvent) {
+            val kind = LOG_ONLY_SENSORS.firstOrNull { it.first == e.sensor.type }?.second ?: return
+            log {
+                JSONObject().put("t", e.timestamp / 1_000_000L).put("k", kind)
+                    .put("v", array(DoubleArray(minOf(e.values.size, 5)) { e.values[it].toDouble() }, 10000.0))
+            }
+        }
+    }
+
+    private fun startLogSources() {
+        for ((type, _) in LOG_ONLY_SENSORS) {
+            sensorManager.getDefaultSensor(type)?.let { sensorManager.registerListener(logSensorListener, it, LOG_SENSOR_US, handler) }
+        }
+        lastMastWhere = ""
+        handler.post(mastLogger)
+    }
+
+    private fun stopLogSources() {
+        sensorManager.unregisterListener(logSensorListener)
+        handler.removeCallbacks(mastLogger)
+    }
+
+    /** The masts in range every few seconds, asked for afresh, and where the serving one is believed to be when that changes. */
+    private val mastLogger = object : Runnable {
+        @SuppressLint("MissingPermission")
+        override fun run() {
+            if (logger == null) return
+            if (locationGranted) runCatching {
+                val tm = getSystemService(TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+                tm.requestCellInfoUpdate(gnssExecutor, object : android.telephony.TelephonyManager.CellInfoCallback() {
+                    override fun onCellInfo(cells: MutableList<android.telephony.CellInfo>) {
+                        log { JSONObject().put("t", nowMs()).put("k", "masts").put("list", mastsJson(cells)) }
+                        logMastPosition()
+                    }
+                })
+            }
+            handler.postDelayed(this, LOG_MAST_EVERY_MS)
+        }
+    }
+
+    private fun logMastPosition() {
+        val m = servingMast() ?: return
+        val shipped = MastData.lookup(applicationContext, m.mcc.toIntOrNull() ?: 0, m.area, m.cell)
+        val learned = MastTable.lookup(applicationContext, m.key)
+        val o = JSONObject().put("key", m.key)
+        shipped?.let { o.put("lat", it.lat).put("lon", it.lon).put("rangeM", it.rangeM).put("samples", it.samples).put("from", "data") }
+            ?: learned?.let { o.put("lat", it.lat).put("lon", it.lon).put("from", "learned") }
+        val text = o.toString()
+        if (text == lastMastWhere) return
+        lastMastWhere = text
+        logEvent("mast_position", o)
+    }
+
+    private fun logSatellites(status: GnssStatus) {
+        if (logger == null || nowMs() - lastSatsLogMs < LOG_SATS_EVERY_MS) return
+        lastSatsLogMs = nowMs()
+        log {
+            val list = JSONArray()
+            for (i in 0 until status.satelliteCount) {
+                list.put(JSONArray()
+                    .put(constellationName(status.getConstellationType(i))).put(status.getSvid(i))
+                    .put((status.getCn0DbHz(i) * 10).roundToInt() / 10.0)
+                    .put(status.getElevationDegrees(i).roundToInt()).put(status.getAzimuthDegrees(i).roundToInt())
+                    .put(if (status.usedInFix(i)) 1 else 0))
+            }
+            JSONObject().put("t", nowMs()).put("k", "sats").put("list", list)
+        }
+    }
+
+    private fun noteSuggestion() {
+        NavRuntime.modeSuggestion = advisor.suggestion
+        logEvent("mode_suggestion", advisor.suggestion?.name ?: "none")
+    }
+
+    fun dismissModeSuggestion() {
+        handler.post {
+            advisor.dismiss()
+            logEvent("mode_suggestion", "dismissed")
+            NavRuntime.modeSuggestion = null
+        }
     }
 
     /** Values rounded to 1/[scale]: the sensors are no finer than that, and the log is much smaller. */
@@ -932,7 +1048,7 @@ class NavService : Service() {
 
     private fun buildHeader(): JSONObject {
         val utc = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-        return JSONObject().put("k", "header").put("app", "Wisian $APP_VERSION")
+        return JSONObject().put("k", "header").put("app", appName())
             .put("startedUtc", utc.format(Date()))
             .put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL)
             .put("android", Build.VERSION.RELEASE).put("sdk", Build.VERSION.SDK_INT)
@@ -946,8 +1062,11 @@ class NavService : Service() {
                 .put(sensorInfo(Sensor.TYPE_ACCELEROMETER, "accelerometer"))
                 .put(sensorInfo(Sensor.TYPE_GYROSCOPE, "gyroscope"))
                 .put(sensorInfo(Sensor.TYPE_MAGNETIC_FIELD, "magnetometer"))
-                .put(sensorInfo(Sensor.TYPE_PRESSURE, "barometer")))
+                .put(sensorInfo(Sensor.TYPE_PRESSURE, "barometer"))
+                .apply { for ((type, kind) in LOG_ONLY_SENSORS) put(sensorInfo(type, kind)) })
     }
+
+    private fun appName() = "Wisian " + AppUpdate.versionName() + " - " + WISIAN_UPDATE
 
     // ---- controls (called from the screen) -------------------------------
     fun startLogging() {
@@ -958,6 +1077,7 @@ class NavService : Service() {
             val file = l.start(buildHeader())
             logger = l
             syncProviders()
+            startLogSources()
             NavRuntime.logging = true
             NavRuntime.logFileName = file.name
             logEvent("logging", true)
@@ -1001,6 +1121,7 @@ class NavService : Service() {
             logEvent("step_learned", JSONArray().apply { l.forEach { put(if (it.isNaN()) -1.0 else it) } })
             logBattery()
             logEvent("logging", false)
+            stopLogSources()
             logger?.stop()
             logger = null
             syncProviders()
@@ -1021,6 +1142,8 @@ class NavService : Service() {
         handler.post {
             core.mode = mode
             logEvent("mode", mode.name)
+            advisor.setMode(mode)
+            NavRuntime.modeSuggestion = advisor.suggestion
         }
     }
 
@@ -1265,6 +1388,7 @@ class NavService : Service() {
         modeReceiver?.let { runCatching { unregisterReceiver(it) } }
         modeReceiver = null
         sensorManager.unregisterListener(sensorListener)
+        stopLogSources()
         locationManager.removeUpdates(locationListener)
         locationManager.removeUpdates(networkListener)
         roadExecutor.shutdown()
@@ -1277,6 +1401,7 @@ class NavService : Service() {
         instance = null
         NavRuntime.running = false
         NavRuntime.logging = false
+        NavRuntime.modeSuggestion = null
         NavRuntime.status = null
         NavRuntime.message = ""
         NavRuntime.simRemainingS = 0

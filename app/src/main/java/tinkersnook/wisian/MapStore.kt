@@ -397,7 +397,7 @@ object MapStore {
         if (gone.isEmpty()) return emptyList()
         val wasDefault = gone.any { it.name == defaultName }
         for (m in gone) {
-            listOf(".bus", ".bus.routes", ".bus.lines", ".bus.cut").forEach { File(dir(), m.name + it).delete() }
+            listOf(".bus", ".bus.routes", ".bus.lines", ".bus.cut", ".bus.times").forEach { File(dir(), m.name + it).delete() }
             delete(m)
         }
         if (wasDefault) maps.firstOrNull { it.name == name }?.let { setDefault(it) }
@@ -498,7 +498,7 @@ object MapStore {
                     // Bus data for the new map from the maps already here, ready before the map appears so a waiting trip finds it.
                     val box = plan.area
                     val target = File(dir(), fileName)
-                    val busFiles = listOf(".bus", ".bus.routes", ".bus.lines", ".bus.cut").map { File(dir(), fileName + it) }
+                    val busFiles = listOf(".bus", ".bus.routes", ".bus.lines", ".bus.cut", ".bus.times").map { File(dir(), fileName + it) }
                     if (finished) { busFiles.forEach { it.delete() }; BusClip.build(target, { la, lo -> corridor?.reaches(la, lo, 0.0) ?: (la in box.minLat..box.maxLat && lo in box.minLon..box.maxLon) }, { cutCancelled }) }
                     if (finished && installPart(fileName, null)) {
                         prefs.edit {

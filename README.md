@@ -23,16 +23,6 @@ Wisian has no accounts, no advertising and does not use Google Play Services. It
 - Your position can be shared with phones nearby, or sent as a link to someone who is not.
 - An emergency signal flashes the screen or the torch and sounds a warble.
 
-## Get the app
-
-1. Open the [releases](../../releases/latest) on this page and download `Wisian.apk`.
-2. Open the file on your phone. Android will ask you to allow installing from that source the first time.
-3. Wisian needs Android 12 or later.
-
-Updates come from the same page. By default, about once a day and on Wi-Fi, Wisian checks for a newer release and offers it on the map; one tap installs it. How often it checks, and whether it may use mobile data, is set in Config under Updates. During the first install, Android asks you if you want to allow Wisian to install updates. 
-
-Releases are signed with the Tinkers Nook key. Android will only accept an update signed with the same key as the copy already installed.
-
 ## Permissions
 
 | Permission | Why |
@@ -54,15 +44,15 @@ Wisian works without a connection once it has what it needs. It goes online only
 
 None of these requests carries your position or any identity.
 
-## Data and credits
+## Get the app
 
-- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL). Maps are built and served by [Mapsforge](https://download.mapsforge.org/).
-- Mobile mast positions from [OpenCellID](https://opencellid.org/), © OpenCellID contributors, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Changes made: converted from CSV to a compact binary, LTE and NR only, positions rounded to 5 decimals, duplicates reduced.
-- National rail timetable: contains Rail Delivery Group data, Open Government Licence v3.0, via the Rail Data Marketplace.
-- Bus timetables: Bus Open Data Service, Department for Transport, Open Government Licence v3.0.
-- London line status: powered by TfL Open Data.
+1. Open the [releases](../../releases/latest) on this page and download `Wisian.apk`.
+2. Open the file on your phone. Android will ask you to allow installing from that source the first time.
+3. Wisian needs Android 12 or later.
 
-Built with [Mapsforge](https://github.com/mapsforge/mapsforge) (LGPL-3.0), [AndroidSVG](https://github.com/BigBadaboom/androidsvg) (Apache-2.0), [ZXing](https://github.com/zxing/zxing) (Apache-2.0), CameraX and Jetpack Compose (Apache-2.0).
+Updates come from the same page. By default, about once a day and on Wi-Fi, Wisian checks for a newer release and offers it on the map; one tap installs it. How often it checks, and whether it may use mobile data, is set in Config under Updates. During the first install, Android asks you if you want to allow Wisian to install updates. 
+
+Releases are signed with the Tinkers Nook key. Android will only accept an update signed with the same key as the copy already installed.
 
 ## Build from source
 
@@ -76,6 +66,16 @@ You need Android Studio (or a JDK 17 to 21) and the Android SDK.
 Without a `keystore.properties` file the build is signed with the standard debug key. A release signed with your own key needs a `keystore.properties` beside `settings.gradle.kts` with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`; that file is never committed.
 
 The code is Kotlin with Jetpack Compose. `engine/` holds the parts that need no Android (routing, the road tracker, the timetable planner) and is covered by unit tests.
+
+## Data and credits
+
+- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL). Maps are built and served by [Mapsforge](https://download.mapsforge.org/).
+- Mobile mast positions from [OpenCellID](https://opencellid.org/), © OpenCellID contributors, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Changes made: converted from CSV to a compact binary, LTE and NR only, positions rounded to 5 decimals, duplicates reduced.
+- National rail timetable: contains Rail Delivery Group data, Open Government Licence v3.0, via the Rail Data Marketplace.
+- Bus timetables: Bus Open Data Service, Department for Transport, Open Government Licence v3.0.
+- London line status: powered by TfL Open Data.
+
+Built with [Mapsforge](https://github.com/mapsforge/mapsforge) (LGPL-3.0), [AndroidSVG](https://github.com/BigBadaboom/androidsvg) (Apache-2.0), [ZXing](https://github.com/zxing/zxing) (Apache-2.0), CameraX and Jetpack Compose (Apache-2.0).
 
 ## Licence
 

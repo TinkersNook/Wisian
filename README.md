@@ -25,7 +25,7 @@ Wisian has no accounts, no advertising and does not use Google Play Services. It
 
 ## Get the app
 
-1. Open the [release](../../releases/latest) on this page and download `Wisian.apk`.
+1. Open the [releases](../../releases/latest) on this page and download `Wisian.apk`.
 2. Open the file on your phone. Android will ask you to allow installing from that source the first time.
 3. Wisian needs Android 12 or later.
 

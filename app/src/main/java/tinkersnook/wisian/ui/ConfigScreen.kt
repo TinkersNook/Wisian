@@ -41,7 +41,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToLong
+import tinkersnook.wisian.AppUpdate
 import tinkersnook.wisian.Benchmark
+import tinkersnook.wisian.WISIAN_UPDATE
 import tinkersnook.wisian.MapStats
 import tinkersnook.wisian.NavRuntime
 import tinkersnook.wisian.PictureBench
@@ -114,7 +116,7 @@ fun ConfigScreen(dark: Boolean, onDarkChange: (Boolean) -> Unit, actions: AppAct
             }
         }
         var taps by remember { mutableIntStateOf(0) }
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Hint("Wisian update 451.", Modifier.clickable { taps++ }) }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Hint("Wisian " + AppUpdate.versionName() + " - " + WISIAN_UPDATE, Modifier.clickable { taps++ }) }
         if (taps >= 5) MapBenchmark(actions)
     }
 }

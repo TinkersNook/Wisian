@@ -16,7 +16,8 @@ import tinkersnook.wisian.Directions
 @Composable
 fun StepList(steps: List<String>, at: List<Double>) {
     var now = 0
-    if (at.size == steps.size) for (i in steps.indices) if (at[i] <= Directions.alongM + 30.0) now = i
+    // The first of the last steps reached, so a heading is not passed over by the turn that starts at the same place.
+    if (at.size == steps.size) for (i in steps.indices) if (at[i] <= Directions.alongM && at[i] > at[now]) now = i
     key(now) {
         Column {
             for (i in now until steps.size) {

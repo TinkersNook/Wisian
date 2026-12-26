@@ -269,6 +269,16 @@ fun LogsScreen(dark: Boolean, actions: AppActions) {
         }
         return
     }
+    // Android's step counter needs the physical activity permission; a log is recorded with or without it.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val askSteps = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { NavService.instance?.startLogging() }
+    fun record() {
+        val steps = android.Manifest.permission.ACTIVITY_RECOGNITION
+        if (context.checkSelfPermission(steps) == android.content.pm.PackageManager.PERMISSION_GRANTED) NavService.instance?.startLogging()
+        else askSteps.launch(steps)
+    }
     // One scrolling page: player first, then the list, so the list never scrolls inside a sliver of space.
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -283,7 +293,7 @@ fun LogsScreen(dark: Boolean, actions: AppActions) {
                 } else {
                     Button(
                         enabled = NavRuntime.running,
-                        onClick = { NavService.instance?.startLogging() },
+                        onClick = { record() },
                         modifier = Modifier.weight(1f).height(touch),
                     ) { Text("Record New", maxLines = 1) }
                 }

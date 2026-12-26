@@ -21,15 +21,13 @@ import tinkersnook.wisian.engine.LineStatusFeed
 import java.text.DateFormat
 import java.util.Date
 
-/** Train mode's directions from the timetable: the summary, then the steps still to do, which update as the journey is travelled. */
+/** Train mode's directions from the timetable, which update as the journey is travelled. */
 @Composable
 fun TrainCard() {
     val lines = Directions.itinerary
     if (lines.isEmpty()) return
-    Text(lines.first(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+    JourneyLines(lines, Directions.itineraryAt)
     LondonNow(Directions.stops.any { LineStatusFeed.inLondon(it.first.lat, it.first.lon) })
-    Spacer(Modifier.height(4.dp))
-    StepList(lines.drop(1), Directions.itineraryAt.drop(1))
 }
 
 /**

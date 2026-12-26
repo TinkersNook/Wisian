@@ -609,7 +609,6 @@ fun DirectionsPanel(actions: AppActions, modifier: Modifier = Modifier, maxHeigh
             plan != null && !Directions.busy && NavRuntime.selectedMode == Mode.BUS && Directions.busOptions.isNotEmpty() -> BusCard()
             plan != null && !Directions.busy && NavRuntime.selectedMode == Mode.TRAIN && Directions.itinerary.isNotEmpty() -> {
                 TrainCard()
-                Hint(instruction(plan, Directions.alongM, imperial))
             }
             plan != null && !Directions.busy ->
                 Hint("About " + timeText(Directions.leftM, NavRuntime.selectedMode) + " " + travelWords(NavRuntime.selectedMode) + changeWords() + ". " + instruction(plan, Directions.alongM, imperial))

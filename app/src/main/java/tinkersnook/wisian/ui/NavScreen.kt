@@ -25,6 +25,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -125,6 +127,23 @@ fun NavScreen(dark: Boolean, onDarkChange: (Boolean) -> Unit, actions: AppAction
             }
         }
         if (MapStore.defaultFile() != null) Hint("Map data © OpenStreetMap contributors", Modifier.align(Alignment.End))
+    }
+}
+
+/** Offers the travel mode that fits how the phone is moving, when it differs from the one selected. */
+@Composable
+private fun ModeSuggestionCard(actions: AppActions, modifier: Modifier = Modifier) {
+    val offer = NavRuntime.modeSuggestion ?: return
+    val (doing, name) = if (offer == Mode.FOOT) "walking" to "Walking" else "cycling" to "Cycling"
+    Column(
+        modifier.background(MaterialTheme.colorScheme.background.copy(alpha = 0.92f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Looks like you're $doing. Switch to $name?", style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { NavRuntime.modeSuggestion = null; NavRuntime.setMode(offer); actions.saveSettings() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Switch") }
+            TextButton(onClick = { NavService.instance?.dismissModeSuggestion() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
+        }
     }
 }
 
@@ -288,6 +307,7 @@ private fun MapOverlay(colors: StatusColors, actions: AppActions) {
         // Across the top, clear of the compass: the message when no directions are on screen (no route found, arrival), or where to and what next while
         // following Directions or a retrace.
         Column(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(end = 76.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!setting && !Directions.choosing) ModeSuggestionCard(actions, Modifier)
             if (!directionsActive() && !setting && !Directions.choosing) InfoCard(Modifier, cardRoom)
             if (directionsActive() && !setting) DirectionsPanel(actions, Modifier, cardRoom)
             if (RouteRecorder.recording && !directionsActive() && !setting && !Directions.choosing) RecordingCard(Modifier)

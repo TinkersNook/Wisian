@@ -414,10 +414,10 @@ fun UpdatesPanel(actions: AppActions) {
             modifier = Modifier.fillMaxWidth().height(NavRuntime.touchDp.dp),
         ) { Text(BusUpdate.busy.ifEmpty { "Update bus and train data" }, maxLines = 1) }
         if (BusUpdate.message.isNotEmpty()) Hint(BusUpdate.message)
-        Hint("Bus data: Bus Open Data Service and NaPTAN, Open Government Licence v3.0.")
+        Hint("Bus data: Bus Open Data Service, Traveline National Dataset and NaPTAN, Open Government Licence v3.0.")
         Rule()
         Caption("About map data")
-        Hint("Map data © OpenStreetMap contributors. Elevation: SRTM 90 m tiles from download.mapsforge.org, coarse on flat ground.")
+        Hint("Map data © OpenStreetMap contributors. Elevation: SRTM 90 m tiles from download.mapsforge.org, coarse on flat ground. Train times: National Rail.")
         Hint("Cell tower data from OpenCellID, licensed under CC BY-SA 4.0.")
         tinkersnook.wisian.StartTrace.summary().takeIf { it.isNotEmpty() }?.let { Hint("Last start-up: $it") }
         Rule()

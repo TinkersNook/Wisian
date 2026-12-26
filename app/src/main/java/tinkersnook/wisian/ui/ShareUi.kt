@@ -164,7 +164,8 @@ private fun SendDialog(onClose: () -> Unit) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) Share.start() else Share.message = "Sharing needs permission to use Wi-Fi nearby."
     }
-    fun startWifi() {
+    val viaLan = withLocalNetwork()
+    fun startWifi() = viaLan {
         if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) Share.start() else ask.launch(permission)
     }
     FullScreen(onClose) {
@@ -246,7 +247,7 @@ private fun SendDialog(onClose: () -> Unit) {
                         if (stale) Text("The app file on this phone is older than the version running. Install it again with the install command first, or the other phone will get the old version.", color = MaterialTheme.colorScheme.error)
                         Text("How should it reach the other phone?")
                         Button(onClick = { Share.clearChoice(); Share.withApp = true; startWifi() }, enabled = !Share.starting, modifier = Modifier.fillMaxWidth().height(h)) { Text("Wireless", maxLines = 1) }
-                        OutlinedButton(onClick = { Share.clearChoice(); Share.withApp = true; Share.startOnNetwork() }, enabled = !Share.starting, modifier = Modifier.fillMaxWidth().height(h)) { Text("On my Wi-Fi network", maxLines = 1) }
+                        OutlinedButton(onClick = { Share.clearChoice(); Share.withApp = true; viaLan { Share.startOnNetwork() } }, enabled = !Share.starting, modifier = Modifier.fillMaxWidth().height(h)) { Text("On my Wi-Fi network", maxLines = 1) }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { Share.shareAppQuick(context) }, Modifier.weight(1f).height(h)) { Text("Quick Share", maxLines = 1) }
                             OutlinedButton(onClick = { Share.shareAppBluetooth(context) }, Modifier.weight(1f).height(h)) { Text("Bluetooth", maxLines = 1) }
@@ -263,7 +264,7 @@ private fun SendDialog(onClose: () -> Unit) {
                                 enabled = !Share.starting && (Share.maps.isNotEmpty() || Share.withMarkers || Share.withRoutes || Share.withData), modifier = Modifier.weight(1f).height(h),
                             ) { Text(if (Share.starting) "Starting…" else "Mobile Wi-Fi", maxLines = 1) }
                             OutlinedButton(
-                                onClick = { Share.startOnNetwork() },
+                                onClick = { viaLan { Share.startOnNetwork() } },
                                 enabled = !Share.starting && (Share.maps.isNotEmpty() || Share.withMarkers || Share.withRoutes || Share.withData), modifier = Modifier.weight(1f).height(h),
                             ) { Text("My Wi-Fi", maxLines = 1) }
                         }
@@ -276,6 +277,22 @@ private fun SendDialog(onClose: () -> Unit) {
                 if (!Share.withApp || Share.onNetwork) OutlinedButton(onClick = onClose, Modifier.fillMaxWidth().height(h)) { Text("Finish", maxLines = 1) }
             }
         }
+    }
+}
+
+/** Runs an action once Wisian may reach devices on the local network, which Android 17 asks the user to allow. */
+@Composable
+private fun withLocalNetwork(): (() -> Unit) -> Unit {
+    val context = LocalContext.current
+    val permission = "android.permission.ACCESS_LOCAL_NETWORK"
+    var waiting by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) waiting?.invoke() else Share.message = "Sharing needs permission to reach devices on your network."
+        waiting = null
+    }
+    return { action ->
+        if (Build.VERSION.SDK_INT < 37 || ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) action()
+        else { waiting = action; ask.launch(permission) }
     }
 }
 
@@ -342,6 +359,8 @@ private fun ReceiveDialog(onClose: () -> Unit) {
     var finished by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camera = it }
     LaunchedEffect(Unit) { Share.message = "" }
+    val viaLan = withLocalNetwork()
+    LaunchedEffect(camera) { if (camera) viaLan {} }
     FullScreen(onClose) {
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Title("Receive")

@@ -204,8 +204,8 @@ class BusNet(val lat: DoubleArray, val lon: DoubleArray, val names: Array<String
      * Up to [count] different ways to make a trip: the quickest, then one that boards at another stop, then one that uses
      * another route number, each kept only when not far slower than the quickest.
      */
-    fun options(fromLa: Double, fromLo: Double, toLa: Double, toLo: Double, count: Int = 3): List<BusTrip> {
-        val first = plan(fromLa, fromLo, toLa, toLo) ?: return emptyList()
+    fun options(fromLa: Double, fromLo: Double, toLa: Double, toLo: Double, count: Int = 3, without: Set<String> = emptySet()): List<BusTrip> {
+        val first = plan(fromLa, fromLo, toLa, toLo, banRoutes = without) ?: return emptyList()
         val out = arrayListOf(first)
         fun add(t: BusTrip?) {
             if (t == null || out.size >= count) return
@@ -213,8 +213,8 @@ class BusNet(val lat: DoubleArray, val lon: DoubleArray, val names: Array<String
             if (out.any { it.legs.first().route == t.legs.first().route && it.startStop == t.startStop }) return
             out.add(t)
         }
-        add(plan(fromLa, fromLo, toLa, toLo, banStops = setOf(first.startStop)))
-        add(plan(fromLa, fromLo, toLa, toLo, banRoutes = setOf(first.legs.first().route)))
+        add(plan(fromLa, fromLo, toLa, toLo, banStops = setOf(first.startStop), banRoutes = without))
+        add(plan(fromLa, fromLo, toLa, toLo, banRoutes = without + first.legs.first().route))
         return out
     }
 

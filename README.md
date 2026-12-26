@@ -23,6 +23,16 @@ Wisian has no accounts, no advertising and does not use Google Play Services. It
 - Your position can be shared with phones nearby, or sent as a link to someone who is not.
 - An emergency signal flashes the screen or the torch and sounds a warble.
 
+## Get the app
+
+1. Open the [latest release](../../releases/latest) on this page and download `Wisian.apk`.
+2. Open the file on your phone. Android will ask you to allow installing from that source the first time.
+3. Wisian needs Android 12 or later.
+
+Updates come from the same page. By default, about once a day and on Wi-Fi, Wisian checks for a newer release and offers it on the map; one tap installs it. How often it checks, and whether it may use mobile data, is set in Config under Updates. During the first install, Android asks you if you want to allow Wisian to install updates. 
+
+Releases are signed with the Tinkers Nook key. Android will only accept an update signed with the same key as the copy already installed.
+
 ## Permissions
 
 | Permission | Why |
@@ -54,33 +64,16 @@ None of these requests carries your position or any identity.
 
 Built with [Mapsforge](https://github.com/mapsforge/mapsforge) (LGPL-3.0), [AndroidSVG](https://github.com/BigBadaboom/androidsvg) (Apache-2.0), [ZXing](https://github.com/zxing/zxing) (Apache-2.0), CameraX and Jetpack Compose (Apache-2.0).
 
-
-## Get the app
-
-1. On your phone, open the [latest release](../../releases/latest) on this page and download `Wisian.apk`.
-2. Open the file on your phone. Android will ask you to allow installing from that source the first time.
-3. Wisian needs Android 12 or later.
-
-Updates come from the same page. By default, about once a day and on Wi-Fi, Wisian checks for a newer release and offers it on the map; one tap installs it. How often it checks, and whether it may use mobile data, is set in Config under Updates. During the first install, Android asks you if you want to allow Wisian to install updates. 
-
-Releases are signed with the Tinkers Nook key. Android will only accept an update signed with the same key as the copy already installed.
-
-### With Obtainium (installs the app and keeps it up to date)
-
-[Obtainium](https://github.com/ImranR98/Obtainium) is a free, open-source app that installs apps from their GitHub releases and tells you when a new version is out.
-
-1. Install Obtainium from its releases page: [https://github.com/ImranR98/Obtainium/releases](https://github.com/ImranR98/Obtainium/releases).
-2. Add UKVehicleChecker in either way:
-   - In Obtainium tap **Add App**, paste `https://github.com/TinkersNook/UKVehicleChecker` and tap **Add**.
-   - Or copy this link into your phone's browser (GitHub cannot show it as a clickable link): `obtainium://add/https://github.com/TinkersNook/UKVehicleChecker`
-3. Tap **Install**. Android asks you to allow Obtainium to install apps; allow it.
-
-Obtainium then shows an update whenever a new release is published.
-
 ## Build from source
 
-1. Open the project in Android Studio. Use Java 17 to 21 (Android Studio's own Java is fine).
-2. Build with Android Studio, or run `install-release.ps1` on Windows to build and install on a connected phone.
+You need Android Studio (or a JDK 17 to 21) and the Android SDK.
+
+```
+./gradlew assembleDebug        # Windows: .\gradlew.bat assembleDebug
+./gradlew testDebugUnitTest    # the unit tests
+```
+
+Without a `keystore.properties` file the build is signed with the standard debug key. A release signed with your own key needs a `keystore.properties` beside `settings.gradle.kts` with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`; that file is never committed.
 
 The code is Kotlin with Jetpack Compose. `engine/` holds the parts that need no Android (routing, the road tracker, the timetable planner) and is covered by unit tests.
 
